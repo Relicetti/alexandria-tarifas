@@ -7,6 +7,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), override=True)
 
+# claude-sonnet-4-5 foi aposentado em 2026-11-30.
+MODELO = "claude-sonnet-5-5"
+
 _PROMPT_BASE = """Você está analisando uma fatura de energia elétrica brasileira de um sistema de geração distribuída (GD solar).
 
 Extraia os dados abaixo e retorne SOMENTE um JSON válido, sem texto adicional.
@@ -597,9 +600,11 @@ def extrair_fatura(pdf_bytes: bytes) -> dict:
     client = anthropic.Anthropic(api_key=api_key)
     pdf_b64 = base64.standard_b64encode(pdf_bytes).decode("utf-8")
 
-    msg = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=4096,
+    msg = client.beta.messages.create(
+        model=MODELO,
+        max_tokens=16000,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
         messages=[{
             "role": "user",
             "content": [
@@ -616,7 +621,9 @@ def extrair_fatura(pdf_bytes: bytes) -> dict:
         }],
     )
 
-    text = msg.content[0].text.strip()
+    if msg.stop_reason != "end_turn":
+        raise ValueError(f"Extração interrompida pela IA (stop_reason={msg.stop_reason}).")
+    text = "".join(b.text for b in msg.content if b.type == "text").strip()
     # Remove markdown fences se presentes
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
