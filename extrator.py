@@ -83,6 +83,12 @@ Extraia os dados abaixo e retorne SOMENTE um JSON válido, sem texto adicional.
   "enel_te_inj_media_ponderada": número (média ponderada por kWh, com sinal negativo, das linhas "Energia Atv Inj TE oUC .../...") ou null — idem,
   "enel_tusd_inj_media_ponderada": número (idem para as linhas "Energia Atv Inj TUSD oUC .../...") ou null — idem,
 
+  "neo_gdii_valor": número (Valor R$ da linha "TUSD GDII com trib.") ou null — SÓ Neoenergia SEM linhas G1-Comp (ver instruções),
+  "neo_tusd_com_trib": número (coluna "PREÇO UNIT. COM TRIB." da linha "Consumo-TUSD") ou null — idem,
+  "neo_te_com_trib": número (coluna "PREÇO UNIT. COM TRIB." da linha "Consumo-TE") ou null — idem,
+  "neo_consumo_medidor_kwh": número (consumo do medidor = leitura atual − leitura anterior × constante, somando os medidores) ou null — idem,
+  "neo_ajuste_cat_kwh": número (kWh do texto "ajuste na(s) função(ões) CAT de - 440 kWh", sem sinal) ou null — idem,
+
   "grupo": "um de: GER | EQT | NEOENERGIA | ENERGISA | LIGHT | CEMIG | BRASILIA"
 }
 
@@ -245,6 +251,12 @@ Instruções:
   * te_compensada   = null
   * desconto_injecao = valor total em R$ dos créditos de compensação GD (soma absoluta de todos os G1-Comp)
 
+  Formato PERNAMBUCO GD2 SEM linhas de compensação (só "Consumo-TUSD", "Consumo-TE" com quantidade 0
+  e uma linha "TUSD GDII com trib."; o consumo compensado aparece como "ajuste na(s) função(ões) CAT"):
+  * preencha neo_gdii_valor, neo_tusd_com_trib, neo_te_com_trib, neo_consumo_medidor_kwh, neo_ajuste_cat_kwh
+  * NÃO calcule nada: consumo, injetada e tarifas são calculados depois a partir desses campos
+  Nos outros formatos Neoenergia, deixe todos os campos neo_* null.
+
   * b_amarela_cons_valor = valor R$ do "Acrésc. Band. AMARELA" (cobrado no consumo, ex: 1,48)
   * b_amarela_inj_valor  = valor R$ do "G1-Acrésc.Bd.AM-Comp." (crédito da bandeira na injeção, ex: 0,95 — use valor absoluto/positivo)
 - grupo: identifique pelo nome da concessionária e estrutura da fatura:
@@ -372,6 +384,37 @@ def _processar_bandeiras(dados: dict) -> dict:
             dados[f"b_{tipo}_inj_kwh"]   = round(injetado, 2)
             dados[f"b_{tipo}_inj_valor"]  = round(tarifa * injetado, 2)
 
+    return dados
+
+
+def _processar_neoenergia_gdii(dados: dict) -> dict:
+    """
+    Neoenergia Pernambuco GD2 sem linhas G1-Comp: a fatura zera o consumo
+    (ajuste CAT) e só cobra a "TUSD GDII com trib.". Regra aprovada pelo
+    usuário em 2026-12-03, com os preços COM tributos:
+      consumo  = consumo do medidor
+      injetada = kWh compensado (ajuste CAT; sem ele, o consumo do medidor)
+      tarifa_dist = TUSD + TE com trib.
+      tusd_compensada = TUSD com trib. − TUSD GDII com trib. / kWh compensado
+      te_compensada   = TE com trib.
+    Assim consumo × tarifa_dist − injetada × tarifa_comp = valor da TUSD GDII.
+    """
+    gdii = _num(dados.get("neo_gdii_valor"))
+    tusd = _num(dados.get("neo_tusd_com_trib"))
+    te   = _num(dados.get("neo_te_com_trib"))
+    cons = _num(dados.get("neo_consumo_medidor_kwh"))
+    if not (gdii and tusd and te and cons):
+        return dados
+    comp = _num(dados.get("neo_ajuste_cat_kwh")) or cons
+
+    dados["consumo_kwh"]        = cons
+    dados["injetada_kwh"]       = comp
+    dados["tusd_distribuidora"] = tusd
+    dados["te_distribuidora"]   = te
+    dados["tusd_compensada"]    = round(tusd - gdii / comp, 8)
+    dados["te_compensada"]      = te
+    dados["desconto_injecao"]   = None
+    dados["tipo_gd"]            = "GD2"
     return dados
 
 
@@ -635,5 +678,6 @@ def extrair_fatura(pdf_bytes: bytes) -> dict:
     dados = _processar_tipo_gd(dados)
     dados = _processar_celesc(dados)
     dados = _processar_enel_multi_mes(dados)
+    dados = _processar_neoenergia_gdii(dados)
     dados = _processar_bandeiras(dados)
     return dados
