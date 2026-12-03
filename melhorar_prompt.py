@@ -139,9 +139,11 @@ def _melhorar():
     aprendizados = _extrator._carregar_aprendizados()
 
     client = anthropic.Anthropic(api_key=api_key)
-    msg = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=4096,
+    msg = client.beta.messages.create(
+        model=_extrator.MODELO,
+        max_tokens=16000,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
         messages=[{
             "role": "user",
             "content": PROMPT_MELHORIA.format(
@@ -159,7 +161,7 @@ def _melhorar():
         _log(f"resposta descartada: stop_reason={msg.stop_reason}")
         return
 
-    novo = msg.content[0].text.strip()
+    novo = "".join(b.text for b in msg.content if b.type == "text").strip()
     # Remove markdown fences se o modelo as incluiu mesmo assim
     novo = re.sub(r"^```[^\n]*\n?", "", novo)
     novo = re.sub(r"\n?```$", "", novo).strip()
